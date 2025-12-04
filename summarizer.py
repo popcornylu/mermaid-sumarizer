@@ -179,19 +179,13 @@ class Summarizer:
 
             visited.add(node_idx)
             node = self.nodes[node_idx]
+            if node.label == 'stg_netsuite_bookings_and_transactions_joined':
+                print("here")
 
             # Add this node to new structures
             if node_idx not in new_nodes:
                 new_nodes[node_idx] = node
                 new_parent_map[node_idx] = list(self.parent_map.get(node_idx, []))
-
-            # Skip if this node is modified
-            if node.change_status == "modified":
-                # Still add children to queue
-                for child_idx in self.child_map.get(node_idx, []):
-                    if child_idx not in visited and child_idx not in new_nodes:
-                        queue.append(child_idx)
-                continue
 
             # Step 1: List candidates
             candidates = []
