@@ -123,7 +123,8 @@ class Summarizer:
         """Step 2: Add attributes to nodes
 
         The change_status is already set during parsing if "What's Changed" is detected.
-        This method sets is_root and is_leaf attributes based on the graph structure.
+        This method sets is_root and is_leaf attributes based on the graph structure,
+        and marks all downstream nodes as impacted.
         """
         # Determine root, leaf, and modified nodes based on parent_map and child_map
         self.roots = []
@@ -145,6 +146,11 @@ class Summarizer:
             # Collect all modified nodes
             if node.change_status == "modified":
                 self.modified_nodes.append(idx)
+
+        # Mark all downstream nodes of modified nodes as impacted
+        impacted_indices = self.get_all_downstream_nodes(self.modified_nodes)
+        for idx in impacted_indices:
+            self.nodes[idx].impacted = True
 
     def get_all_downstream_nodes(self, start_node_indices: list[int]) -> list[int]:
         """Find all downstream nodes using BFS (breadth-first search).
