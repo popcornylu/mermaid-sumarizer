@@ -18,6 +18,8 @@ class Node:
     label: str
     change_status: str = None  # "added", "removed", "modified", or None
     impacted: bool = False
+    is_root: bool = False  # True if node has no parents
+    is_leaf: bool = False  # True if node has no children
 
 
 class Summarizer:
@@ -30,6 +32,8 @@ class Summarizer:
         self.parent_map: Dict[int, list[int]] = {}  # Maps child_idx -> [parent_idx, ...]
         self.child_map: Dict[int, list[int]] = {}   # Maps parent_idx -> [child_idx, ...]
         self.next_idx = 0  # Counter for assigning indices
+        self.roots: list[int] = []  # List of root node indices (nodes with no parents)
+        self.modified_nodes: list[int] = []  # List of all modified node indices
 
     def normalize_label(self, label: str) -> Tuple[str, bool]:
         """Normalize a node label by removing extra text and detecting if it contains 'What's Changed'.
@@ -119,12 +123,56 @@ class Summarizer:
         """Step 2: Add attributes to nodes
 
         The change_status is already set during parsing if "What's Changed" is detected.
-        This method can be extended in the future to add more attributes like impacted status.
+        This method sets is_root and is_leaf attributes based on the graph structure.
         """
-        # Ensure nodes without explicit change_status are set to None
-        for node_id, node in self.nodes.items():
-            if node.change_status is None:
-                node.change_status = None
+        # Determine root, leaf, and modified nodes based on parent_map and child_map
+        self.roots = []
+        self.modified_nodes = []
+        for idx, node in self.nodes.items():
+            # A node is a root if it has no parents
+            if len(self.parent_map.get(idx, [])) == 0:
+                node.is_root = True
+                self.roots.append(idx)
+            else:
+                node.is_root = False
+
+            # A node is a leaf if it has no children
+            if len(self.child_map.get(idx, [])) == 0:
+                node.is_leaf = True
+            else:
+                node.is_leaf = False
+
+            # Collect all modified nodes
+            if node.change_status == "modified":
+                self.modified_nodes.append(idx)
+
+    def get_all_downstream_nodes(self, start_node_indices: list[int]) -> list[int]:
+        """Find all downstream nodes using BFS (breadth-first search).
+
+        Args:
+            start_node_indices: List of starting node indices
+
+        Returns:
+            List of all downstream node indices (including start nodes)
+        """
+        visited = set()
+        queue = list(start_node_indices)
+
+        while queue:
+            current_idx = queue.pop(0)
+
+            if current_idx in visited:
+                continue
+
+            visited.add(current_idx)
+
+            # Add all children (downstream nodes) to the queue
+            children = self.child_map.get(current_idx, [])
+            for child_idx in children:
+                if child_idx not in visited:
+                    queue.append(child_idx)
+
+        return list(visited)
 
     def get_style_class(self, node: Node) -> str:
         """Get the style class name for a node"""
