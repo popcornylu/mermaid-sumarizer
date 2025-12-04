@@ -113,9 +113,10 @@ class Summarizer:
         impacted_count = sum(1 for n in self.nodes.values() if n.impacted)
         total_count = len(self.nodes)
 
-        # Create mapping for short IDs (use last part of dot-separated names)
-        def short_id(node_id: str) -> str:
-            return node_id.split('.')[-1] if '.' in node_id else node_id
+        # Create mapping for unique node IDs - all nodes use node_X format
+        node_id_mapping = {}
+        for index, node_id in enumerate(sorted(self.nodes.keys())):
+            node_id_mapping[node_id] = f"node_{index}"
 
         # Define the style classes (matching example format)
         style_defs = {
@@ -141,20 +142,16 @@ class Summarizer:
         # Add all node declarations with style classes using ::: syntax
         for node_id in sorted(self.nodes.keys()):
             node = self.nodes[node_id]
-            short_name = short_id(node_id)
+            unique_id = node_id_mapping[node_id]
             style_class = self.get_style_class(node)
-            # Format: nodeid["label<br/>(type)"]:::classname
-            output_lines.append(f'    {short_name}["{node.label}"]:::{style_class}')
-
-        output_lines.append("")
+            # Format: nodeid["label"]:::classname
+            output_lines.append(f'    {unique_id}["{node.label}"]:::{style_class}')
 
         # Add edges
         for parent_id, child_id in self.edges:
-            parent_short = short_id(parent_id)
-            child_short = short_id(child_id)
-            output_lines.append(f"    {parent_short} --> {child_short}")
-
-        output_lines.append("")
+            parent_unique = node_id_mapping[parent_id]
+            child_unique = node_id_mapping[child_id]
+            output_lines.append(f"    {parent_unique} --> {child_unique}")
 
         # Add style class definitions at the end
         for style_name, style_def in style_defs.items():
