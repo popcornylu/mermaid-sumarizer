@@ -20,6 +20,7 @@ class Node:
     impacted: bool = False
     is_root: bool = False  # True if node has no parents
     is_leaf: bool = False  # True if node has no children
+    merged_node_indices: list[int] = None  # Indices of nodes merged into this node
 
 
 class Summarizer:
@@ -152,6 +153,124 @@ class Summarizer:
         for idx in impacted_indices:
             self.nodes[idx].impacted = True
 
+    def merge_nodes(self) -> None:
+        """Step 2.5: Merge nodes for cleaner summary using iterative BFS.
+
+        Traverse from all roots using a queue (BFS):
+        - If node is modified, continue to next
+        - Collect candidate children to merge:
+          - If child is modified, continue to next
+          - If child has more than one parent, continue to next
+          - Add to candidate list
+        - If candidates > 1, merge them into one node
+        """
+        queue = list(self.roots)
+        visited = set()
+
+        while queue:
+            node_idx = queue.pop(0)  # BFS: pop from front (FIFO)
+
+            if node_idx in visited:
+                continue
+
+            visited.add(node_idx)
+            node = self.nodes[node_idx]
+
+            # Skip if this node is modified
+            if node.change_status == "modified":
+                # Still add children to queue
+                for child_idx in self.child_map.get(node_idx, []):
+                    if child_idx not in visited:
+                        queue.append(child_idx)
+                continue
+
+            # Step 1: List candidates
+            candidates = []
+
+            for child_idx in self.child_map.get(node_idx, []):
+                if child_idx in visited:
+                    continue
+
+                child = self.nodes[child_idx]
+
+                # Skip if child is modified - add to queue for later processing
+                if child.change_status == "modified":
+                    queue.append(child_idx)
+                    continue
+
+                # Skip if child has more than one parent - add to queue for later processing
+                if len(self.parent_map.get(child_idx, [])) > 1:
+                    queue.append(child_idx)
+                    continue
+
+                candidates.append(child_idx)
+
+            # Step 2: Merge if more than one candidate
+            if len(candidates) > 1:
+                merged_idx = candidates[0]
+                merged_node = self.nodes[merged_idx]
+
+                # Collect all children from all candidates
+                all_children = set()
+                all_merged_indices = [merged_idx]
+
+                for candidate_idx in candidates:
+                    all_children.update(self.child_map.get(candidate_idx, []))
+                    if candidate_idx != merged_idx:
+                        all_merged_indices.append(candidate_idx)
+
+                # Update the merged node
+                merged_node.merged_node_indices = all_merged_indices
+                merged_node.label = f"[{len(all_merged_indices)} nodes]"
+
+                # Add merged node and children to queue for processing
+                queue.append(merged_idx)
+                for child_idx in all_children:
+                    if child_idx not in visited:
+                        queue.append(child_idx)
+            else:
+                # Add candidate children to queue for processing
+                for child_idx in candidates:
+                    if child_idx not in visited:
+                        queue.append(child_idx)
+
+        # Identify merged nodes to remove (nodes that are in merged_node_indices but not the first one)
+        merged_nodes_to_remove = set()
+        for idx, node in self.nodes.items():
+            if node.merged_node_indices:
+                # Keep only the first node (the parent), remove the rest
+                for merged_child_idx in node.merged_node_indices[1:]:
+                    merged_nodes_to_remove.add(merged_child_idx)
+
+        # Build new structures with only remaining nodes
+        new_nodes = {}
+        new_edges = []
+        new_parent_map = {}
+        new_child_map = {}
+
+        # Keep only remaining nodes
+        for idx, node in self.nodes.items():
+            if idx not in merged_nodes_to_remove:
+                new_nodes[idx] = node
+                new_parent_map[idx] = []
+                new_child_map[idx] = []
+
+        # Rebuild edges: only keep edges where both parent and child still exist
+        for parent_idx, child_idx in self.edges:
+            if parent_idx not in new_nodes or child_idx not in new_nodes:
+                continue
+            new_edges.append((parent_idx, child_idx))
+            new_parent_map[child_idx].append(parent_idx)
+            new_child_map[parent_idx].append(child_idx)
+
+        # Reassign to self
+        self.nodes = new_nodes
+        self.edges = new_edges
+        self.parent_map = new_parent_map
+        self.child_map = new_child_map
+
+        print(f"Merged nodes: {len(merged_nodes_to_remove)} nodes removed")
+
     def get_all_downstream_nodes(self, start_node_indices: list[int]) -> list[int]:
         """Find all downstream nodes using BFS (breadth-first search).
 
@@ -182,7 +301,10 @@ class Summarizer:
 
     def get_style_class(self, node: Node) -> str:
         """Get the style class name for a node"""
-        if node.change_status == "added":
+        # Check if this is a merged node (pink background)
+        if node.merged_node_indices:
+            return "merged"
+        elif node.change_status == "added":
             return "added"
         elif node.change_status == "removed":
             return "removed"
@@ -211,6 +333,7 @@ class Summarizer:
             "added": "fill:#d4edda,stroke:#28a745,color:#000",
             "removed": "fill:#f8d7da,stroke:#dc3545,color:#000",
             "modified": "fill:#fff3cd,stroke:#ffc107,color:#000",
+            "merged": "fill:#ffc0cb,stroke:#ff69b4,color:#000",
             "impacted": "fill:#ffffff,stroke:#ffc107,color:#000",
             "unchanged": "fill:#ffffff,stroke:#d3d3d3,color:#999"
         }
@@ -235,11 +358,12 @@ class Summarizer:
             # Format: nodeid["label"]:::classname
             output_lines.append(f'    {display_id}["{node.label}"]:::{style_class}')
 
-        # Add edges
+        # Add edges (only for nodes that still exist)
         for parent_idx, child_idx in self.edges:
-            parent_display = idx_to_display[parent_idx]
-            child_display = idx_to_display[child_idx]
-            output_lines.append(f"    {parent_display} --> {child_display}")
+            if parent_idx in idx_to_display and child_idx in idx_to_display:
+                parent_display = idx_to_display[parent_idx]
+                child_display = idx_to_display[child_idx]
+                output_lines.append(f"    {parent_display} --> {child_display}")
 
         # Add style class definitions at the end
         for style_name, style_def in style_defs.items():
@@ -266,6 +390,10 @@ def main():
     # Step 2: Add attributes
     print("Step 2: Adding node attributes...")
     summarizer.add_node_attributes()
+
+    # Step 2.5: Merge nodes
+    print("Step 2.5: Merging nodes...")
+    summarizer.merge_nodes()
 
     # Step 3: Output
     print("Step 3: Generating output...")
