@@ -13,6 +13,7 @@ from typing import Dict, Set, Tuple
 @dataclass
 class Node:
     """Represents a node in the DAG"""
+    idx: int  # Unique index for the node
     id: str
     label: str
     change_status: str = None  # "added", "removed", "modified", or None
@@ -23,8 +24,12 @@ class Summarizer:
     """Simple Mermaid DAG Summarizer"""
 
     def __init__(self):
-        self.nodes: Dict[str, Node] = {}
-        self.edges: list[Tuple[str, str]] = []
+        self.nodes: Dict[int, Node] = {}  # Maps node idx -> Node
+        self.node_id_to_idx: Dict[str, int] = {}  # Maps node id -> idx (for lookup during parsing)
+        self.edges: list[Tuple[int, int]] = []  # (from_idx, to_idx)
+        self.parent_map: Dict[int, list[int]] = {}  # Maps child_idx -> [parent_idx, ...]
+        self.child_map: Dict[int, list[int]] = {}   # Maps parent_idx -> [child_idx, ...]
+        self.next_idx = 0  # Counter for assigning indices
 
     def normalize_label(self, label: str) -> Tuple[str, bool]:
         """Normalize a node label by removing extra text and detecting if it contains 'What's Changed'.
@@ -60,25 +65,53 @@ class Summarizer:
         for match in re.finditer(node_pattern, content, re.DOTALL):
             node_id = match.group(1)
             label = match.group(2)
+            # Skip if already processed
+            if node_id in self.node_id_to_idx:
+                continue
             # Normalize label and detect if modified
             normalized_label, is_modified = self.normalize_label(label)
-            node = Node(id=node_id, label=normalized_label)
+            # Assign index
+            idx = self.next_idx
+            self.next_idx += 1
+            # Create node
+            node = Node(idx=idx, id=node_id, label=normalized_label)
             # Set change_status during parsing if "What's Changed" is detected
             if is_modified:
                 node.change_status = "modified"
-            self.nodes[node_id] = node
+            self.nodes[idx] = node
+            self.node_id_to_idx[node_id] = idx
 
         # Parse edges: id-->id
         edge_pattern = r'(\w+(?:\.\w+)*)--+>(\w+(?:\.\w+)*)'
         for match in re.finditer(edge_pattern, content):
-            parent = match.group(1)
-            child = match.group(2)
+            parent_id = match.group(1)
+            child_id = match.group(2)
             # Create nodes if they don't exist
-            if parent not in self.nodes:
-                self.nodes[parent] = Node(id=parent, label=parent)
-            if child not in self.nodes:
-                self.nodes[child] = Node(id=child, label=child)
-            self.edges.append((parent, child))
+            if parent_id not in self.node_id_to_idx:
+                idx = self.next_idx
+                self.next_idx += 1
+                node = Node(idx=idx, id=parent_id, label=parent_id)
+                self.nodes[idx] = node
+                self.node_id_to_idx[parent_id] = idx
+            if child_id not in self.node_id_to_idx:
+                idx = self.next_idx
+                self.next_idx += 1
+                node = Node(idx=idx, id=child_id, label=child_id)
+                self.nodes[idx] = node
+                self.node_id_to_idx[child_id] = idx
+            # Add edge with indices
+            parent_idx = self.node_id_to_idx[parent_id]
+            child_idx = self.node_id_to_idx[child_id]
+            self.edges.append((parent_idx, child_idx))
+
+        # Build parent_map and child_map
+        for idx in self.nodes.keys():
+            self.parent_map[idx] = []
+            self.child_map[idx] = []
+
+        for parent_idx, child_idx in self.edges:
+            self.child_map[parent_idx].append(child_idx)
+            self.parent_map[child_idx].append(parent_idx)
 
         print(f"Parsed: {len(self.nodes)} nodes, {len(self.edges)} edges")
 
@@ -113,10 +146,11 @@ class Summarizer:
         impacted_count = sum(1 for n in self.nodes.values() if n.impacted)
         total_count = len(self.nodes)
 
-        # Create mapping for unique node IDs - all nodes use node_X format
-        node_id_mapping = {}
-        for index, node_id in enumerate(sorted(self.nodes.keys())):
-            node_id_mapping[node_id] = f"node_{index}"
+        # Create mapping for display IDs - all nodes use node_X format based on their index
+        # Nodes are already indexed, so we create display IDs based on sorted indices
+        idx_to_display = {}
+        for display_index, idx in enumerate(sorted(self.nodes.keys())):
+            idx_to_display[idx] = f"node_{display_index}"
 
         # Define the style classes (matching example format)
         style_defs = {
@@ -140,18 +174,18 @@ class Summarizer:
         output_lines.append("graph LR")
 
         # Add all node declarations with style classes using ::: syntax
-        for node_id in sorted(self.nodes.keys()):
-            node = self.nodes[node_id]
-            unique_id = node_id_mapping[node_id]
+        for idx in sorted(self.nodes.keys()):
+            node = self.nodes[idx]
+            display_id = idx_to_display[idx]
             style_class = self.get_style_class(node)
             # Format: nodeid["label"]:::classname
-            output_lines.append(f'    {unique_id}["{node.label}"]:::{style_class}')
+            output_lines.append(f'    {display_id}["{node.label}"]:::{style_class}')
 
         # Add edges
-        for parent_id, child_id in self.edges:
-            parent_unique = node_id_mapping[parent_id]
-            child_unique = node_id_mapping[child_id]
-            output_lines.append(f"    {parent_unique} --> {child_unique}")
+        for parent_idx, child_idx in self.edges:
+            parent_display = idx_to_display[parent_idx]
+            child_display = idx_to_display[child_idx]
+            output_lines.append(f"    {parent_display} --> {child_display}")
 
         # Add style class definitions at the end
         for style_name, style_def in style_defs.items():
